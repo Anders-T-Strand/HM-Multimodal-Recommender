@@ -1,0 +1,7 @@
+# RQ4: LoRA-adapted CLIP image encoder
+_base_: base.yaml
+model:
+  modality: full
+  image_encoder: clip_lora
+train:
+  run_name: full_lora

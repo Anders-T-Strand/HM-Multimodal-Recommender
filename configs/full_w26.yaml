@@ -1,0 +1,8 @@
+# Training-data amount: 26-week window
+_base_: base.yaml
+model:
+  modality: full
+train:
+  run_name: full_w26
+split:
+  train_weeks: 26

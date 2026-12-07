@@ -1,0 +1,50 @@
+# Base config. Experiment configs set `_base_: base.yaml` and override only what changes.
+seed: 42
+
+paths:
+  raw: data/raw              # Kaggle files as extracted (CSVs + images/)
+  processed: data/processed  # split tables, segment tags, parquet copies
+  cache: data/cache          # cached CLIP / SBERT item embeddings
+  runs: runs                 # checkpoints, logs and metrics per run
+
+split:
+  # Test = final full week of transactions, validation = the week before it.
+  # Weeks are 7-day blocks counted back from the last transaction date.
+  train_weeks: 12            # training window. null = full history
+  pool_weeks: 12             # candidate pool = items sold in the last pool_weeks + never-sold items
+
+segments:
+  head_frac: 0.20                 # head = top 20% of articles by training purchases
+  tail_frac: 0.50                 # tail = bottom 50%
+  customer_txn_edges: [1, 5]      # buckets 0 | 1-4 | 5+ training transactions
+  item_count_edges: [1, 3, 6, 11] # RQ2 buckets 0 | 1-2 | 3-5 | 6-10 | 11+
+
+model:
+  modality: full             # image_only | text_only | id_only | content (image+text) | full (image+text+id)
+  image_encoder: clip_vitb32 # RQ4 swaps: clip_vitb32 | fashionclip | clip_lora
+  text_encoder: sentence-transformers/all-MiniLM-L6-v2
+  item_dim: 256              # output dim of both towers (unit sphere)
+  hidden_dim: 512            # item MLP hidden width
+  id_dim: 256                # learned item-ID embedding size
+  history_len: 20            # last N purchases fed to the user tower
+  n_layers: 2                # user-tower Transformer layers
+  n_heads: 4
+  dropout: 0.1
+  id_dropout: 0.1            # share of item IDs hidden during training (content models only)
+  use_customer_features: true
+
+train:
+  group: two_tower           # runs/<group>/...
+  batch_size: 4096
+  lr: 5.0e-4                 # swept {5e-4, 1e-3, 3e-3} on val
+  weight_decay: 1.0e-4
+  warmup_steps: 200
+  max_epochs: 10             # also fixes the cosine schedule length on both folds
+  patience: 2                # early stopping on val MAP@12
+  temperature: 0.1           # swept {0.02, 0.05, 0.1, 0.2} on val
+  logq: true                 # logQ correction on sampled negatives
+  uniform_negatives: 0       # extra uniform pool negatives per batch. 0 = in-batch only (8192 tried: kills new-item recall)
+
+eval:
+  k: 12
+  bootstrap_resamples: 1000

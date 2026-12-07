@@ -1,0 +1,7 @@
+# RQ4: LoRA-adapted CLIP, image only
+_base_: base.yaml
+model:
+  modality: image_only
+  image_encoder: clip_lora
+train:
+  run_name: image_only_lora

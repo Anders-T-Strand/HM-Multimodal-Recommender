@@ -1,0 +1,32 @@
+# Environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# Data and large artifacts: raw Kaggle files, processed splits, embedding caches, checkpoints
+/data/
+/checkpoints/
+/runs/
+*.npy
+*.parquet
+*.faiss
+*.pt
+*.ckpt
+
+# Generated tables and figures, and the report, which is submitted separately
+/reports/
+
+# Kaggle credentials must never be committed
+kaggle.json
+access_token
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Recorded presentation videos
+*.mp4

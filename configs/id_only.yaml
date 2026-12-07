@@ -1,0 +1,6 @@
+# RQ1-3: learned item-ID embedding only (collaborative)
+_base_: base.yaml
+model:
+  modality: id_only
+train:
+  run_name: id_only

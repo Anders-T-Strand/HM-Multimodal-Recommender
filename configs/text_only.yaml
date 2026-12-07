@@ -1,0 +1,6 @@
+# RQ1-3: frozen SBERT text features only
+_base_: base.yaml
+model:
+  modality: text_only
+train:
+  run_name: text_only

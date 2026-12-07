@@ -1,0 +1,6 @@
+# RQ1-3: image + text + ID (main model)
+_base_: base.yaml
+model:
+  modality: full
+train:
+  run_name: full

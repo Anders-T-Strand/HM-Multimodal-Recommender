@@ -1,0 +1,7 @@
+# Ablation: no logQ correction
+_base_: base.yaml
+model:
+  modality: full
+train:
+  run_name: full_nologq
+  logq: false

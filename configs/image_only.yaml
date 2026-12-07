@@ -1,0 +1,6 @@
+# RQ1-3: frozen CLIP image features only
+_base_: base.yaml
+model:
+  modality: image_only
+train:
+  run_name: image_only

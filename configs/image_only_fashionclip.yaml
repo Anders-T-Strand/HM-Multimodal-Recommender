@@ -1,0 +1,7 @@
+# RQ4: FashionCLIP, image only
+_base_: base.yaml
+model:
+  modality: image_only
+  image_encoder: fashionclip
+train:
+  run_name: image_only_fashionclip

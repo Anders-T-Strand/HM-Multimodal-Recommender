@@ -1,0 +1,138 @@
+"""Error analysis on the test fold: which purchases each model catches, and where `full` loses.
+
+    python scripts/error_analysis.py
+
+Writes reports/tables/error_*.md and reports/examples.md.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.data.history import Histories  # noqa: E402
+from src.data.split import load_fold, load_transactions  # noqa: E402
+from src.eval.metrics import Targets  # noqa: E402
+from src.eval.report import LABEL, Runs, write_table  # noqa: E402
+from src.eval.runs import run_dir  # noqa: E402
+from src.utils import load_config, utf8_console  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+TAB = ROOT / "reports" / "tables"
+MODELS = ["repurchase", "als", "id_only", "content", "full"]
+
+
+def load_recs(cfg, runs: Runs, name: str) -> np.ndarray | None:
+    w = runs.where(name)
+    if not w:
+        return None
+    return np.load(run_dir(cfg, *w, runs.tag) / "recs.npy")
+
+
+def main() -> None:
+    utf8_console()
+    cfg = load_config("base.yaml")
+    runs = Runs(cfg, "test_w12")
+    tx = load_transactions(cfg)
+    fd = load_fold(cfg, "test", tx)
+    hist = Histories.from_past(fd.past, fd.customers.height)
+    tg = Targets.from_frame(fd.targets, fd.items.height)
+    users = tg.users
+    recs = {m: r for m in MODELS if (r := load_recs(cfg, runs, m)) is not None}
+
+    # --- 1. Target pairs: repurchase vs new-to-customer, by item status -----------------
+    t = fd.targets.sort(["user", "item"])
+    hist_pairs = fd.past.select("user", "item").unique().with_columns(pl.lit(True).alias("seen"))
+    t = (t.join(hist_pairs, on=["user", "item"], how="left").with_columns(pl.col("seen").fill_null(False))
+         .join(fd.items.select("item", "status", "pop_segment"), on="item")
+         .join(fd.articles.select("item", "pattern"), on="item"))
+    pos = np.searchsorted(users, t["user"].to_numpy())
+    for m, r in recs.items():
+        hit = (r[pos] == t["item"].to_numpy()[:, None]).any(1)
+        t = t.with_columns(pl.Series(f"hit_{m}", hit))
+    t = t.with_columns(
+        pl.when(pl.col("seen")).then(pl.lit("repeat purchase"))
+        .when(pl.col("status") == "new").then(pl.lit("new item"))
+        .otherwise(pl.lit("new to customer, known item")).alias("kind")
+    )
+    rows = []
+    for kind, g in t.group_by("kind", maintain_order=True):
+        r = {"target kind": kind[0], "share of targets": f"{g.height / t.height:.1%}"}
+        for m in recs:
+            r[f"{LABEL.get(m, m)} hit rate"] = f"{g[f'hit_{m}'].mean():.4f}"
+        rows.append(r)
+    write_table(pl.DataFrame(rows).sort("share of targets", descending=True), TAB, "error_target_kinds")
+
+    # --- 2. Complementarity: full vs the best baseline per target ----------------------
+    if "full" in recs and "repurchase" in recs and "als" in recs:
+        base_hit = t["hit_repurchase"] | t["hit_als"]
+        comp = []
+        for kind, g in t.group_by("kind", maintain_order=True):
+            b = g["hit_repurchase"] | g["hit_als"]
+            f = g["hit_full"]
+            comp.append({"target kind": kind[0], "only two-tower": int((f & ~b).sum()),
+                         "only repurchase/ALS": int((~f & b).sum()), "both": int((f & b).sum()),
+                         "neither": int((~f & ~b).sum())})
+        write_table(pl.DataFrame(comp), TAB, "error_complementarity")
+        print(f"targets caught by full but by neither repurchase nor ALS: {int((t['hit_full'] & ~base_hit).sum()):,}")
+
+    # --- 3. Per-customer wins and losses of full vs others, by segment ------------------
+    pu = {m: runs.per_user(m) for m in recs}
+    seg = pl.DataFrame({"user": users.astype(np.int32)}).join(fd.users.select("user", "segment"), on="user", how="left")["segment"].to_numpy()
+    rows = []
+    for other in [m for m in recs if m != "full"]:
+        a, b = pu["full"]["map"], pu[other]["map"]
+        for s in ("new", "dormant", "1-4", "5+", "all"):
+            sel = np.ones(len(users), bool) if s == "all" else seg == s
+            any_hit = sel & ((a > 0) | (b > 0))
+            n = max(int(any_hit.sum()), 1)
+            rows.append({"vs": LABEL.get(other, other), "customer segment": s,
+                         "customers with a hit by either": int(any_hit.sum()),
+                         "full better": f"{((a > b) & any_hit).sum() / n:.1%}",
+                         "tie": f"{((a == b) & any_hit).sum() / n:.1%}",
+                         "full worse": f"{((a < b) & any_hit).sum() / n:.1%}"})
+    write_table(pl.DataFrame(rows), TAB, "error_wins_losses")
+
+    # --- 4. Qualitative examples -----------------------------------------------------
+    arts = fd.articles
+
+    def name(i: int) -> str:
+        a = arts.row(int(i), named=True)
+        return f"{a['prod_name']} ({a['colour_group_name']} {a['product_type_name']})"
+
+    lines = ["# Example customers (test week)", "",
+             "Generated by `scripts/error_analysis.py`. A check marks an item the customer bought in the test week.", ""]
+    rng = np.random.default_rng(3)
+    if "full" in recs and "repurchase" in recs:
+        f_map, r_map = pu["full"]["map"], pu["repurchase"]["map"]
+        cases = [("Two-tower wins: it finds items new to the customer", np.flatnonzero((f_map > 0) & (r_map == 0))),
+                 ("Two-tower loses: the customer re-bought items from their own history", np.flatnonzero((r_map > 0) & (f_map == 0)))]
+        new_items = set(fd.items.filter(pl.col("status") == "new")["item"].to_list())
+        new_hit = [i for i in range(len(users)) if any(x in new_items and x in set(tg.items[tg.offsets[i]:tg.offsets[i + 1]])
+                                                       for x in recs["full"][i])]
+        cases.append(("Cold start: the two-tower recommends a brand-new item the customer then buys", np.array(new_hit)))
+        for title, idx in cases:
+            if len(idx) == 0:
+                continue
+            i = int(rng.choice(idx))
+            u = int(users[i])
+            bought = set(tg.items[tg.offsets[i]:tg.offsets[i + 1]].tolist())
+            s, e = hist.offsets[u], hist.offsets[u + 1]
+            h = hist.items[s:e][::-1][:8]
+            lines += [f"## {title}", "", f"Customer index {u}, segment `{fd.users['segment'][u]}`, "
+                      f"bought {len(bought)} distinct item(s) in the test week.", "",
+                      "**Recent purchases (newest first):** " + "; ".join(name(x) for x in h), ""]
+            for m in ("repurchase", "als", "full"):
+                if m in recs:
+                    lines.append(f"**{LABEL.get(m, m)}:** " + "; ".join(
+                        ("✓ " if x in bought else "") + name(x) for x in recs[m][i][:12]))
+                    lines.append("")
+    (ROOT / "reports" / "examples.md").write_text("\n".join(lines), encoding="utf-8")
+    print("wrote error tables and reports/examples.md")
+
+
+if __name__ == "__main__":
+    main()

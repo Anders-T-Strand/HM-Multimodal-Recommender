@@ -1,0 +1,8 @@
+# Training-data amount: full history
+_base_: base.yaml
+model:
+  modality: full
+train:
+  run_name: full_wall
+split:
+  train_weeks: null

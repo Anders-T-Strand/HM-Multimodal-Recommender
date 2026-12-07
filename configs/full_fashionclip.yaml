@@ -1,0 +1,7 @@
+# RQ4: FashionCLIP image encoder
+_base_: base.yaml
+model:
+  modality: full
+  image_encoder: fashionclip
+train:
+  run_name: full_fashionclip
